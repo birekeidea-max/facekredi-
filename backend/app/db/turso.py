@@ -48,7 +48,8 @@ def _encode(value):
     if isinstance(value, int):
         return {'type': 'integer', 'value': str(value)}
     if isinstance(value, float):
-        return {'type': 'float', 'value': repr(value)}
+        # Hrana attend un nombre JSON pour les flottants (pas une chaîne).
+        return {'type': 'float', 'value': float(value)}
     if isinstance(value, (bytes, bytearray)):
         return {
             'type': 'blob',

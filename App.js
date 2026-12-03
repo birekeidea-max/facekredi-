@@ -288,12 +288,54 @@ function makeDescriptor() {
   return out;
 }
 
-async function captureFacePhoto() {
-  if (Platform.OS !== 'web') {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      throw new Error('Autorisez l’accès à la caméra pour capturer la Face ID.');
+/* Caméra du navigateur.
+ *
+ * Sur le web (Vercel, Expo web), expo-image-picker ouvre un sélecteur de
+ * fichiers au lieu de la caméra. On utilise donc directement la webcam via
+ * getUserMedia, dans une fenêtre dédiée qui s’ouvre automatiquement et prend
+ * la photo toute seule après un court compte à rebours.
+ *
+ * Sur mobile natif (Expo Go), expo-image-picker ouvre déjà l’appareil photo.
+ */
+let webCameraOpen = null;
+let webCameraPending = null;
+
+function requestWebCamera() {
+  return new Promise((resolve) => {
+    if (Platform.OS !== 'web' || typeof webCameraOpen !== 'function') {
+      resolve(null);
+      return;
     }
+    if (webCameraPending) {
+      const previous = webCameraPending;
+      webCameraPending = null;
+      previous.resolve(null);
+    }
+    webCameraPending = { resolve };
+    webCameraOpen(true);
+  });
+}
+
+function closeWebCamera(asset) {
+  const pending = webCameraPending;
+  webCameraPending = null;
+  if (typeof webCameraOpen === 'function') webCameraOpen(false);
+  if (pending) pending.resolve(asset || null);
+}
+
+function cancelWebCamera() {
+  if (webCameraPending) closeWebCamera(null);
+}
+
+async function captureFacePhoto() {
+  if (Platform.OS === 'web') {
+    const shot = await requestWebCamera();
+    if (!shot) return null;
+    return shot;
+  }
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) {
+    throw new Error('Autorisez l’accès à la caméra pour capturer la Face ID.');
   }
   const result = await ImagePicker.launchCameraAsync({
     mediaTypes: ['images'],
@@ -971,6 +1013,225 @@ function AgentsScreen({ onScan }) {
 /* ------------------------------------------------------------------ */
 
 const SCAN_STEPS = ['Détection du visage', 'Contrôle de présence (liveness)', 'Comparaison des gabarits'];
+
+function WebCameraModal() {
+  const [visible, setVisible] = useState(false);
+  const [run, setRun] = useState(0);
+  const [status, setStatus] = useState('idle');
+  const [error, setError] = useState(null);
+  const [countdown, setCountdown] = useState(null);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const capturedRef = useRef(false);
+
+  useEffect(() => {
+    webCameraOpen = setVisible;
+    return () => {
+      if (webCameraOpen === setVisible) webCameraOpen = null;
+    };
+  }, []);
+
+  const stopStream = () => {
+    const stream = streamRef.current;
+    streamRef.current = null;
+    if (stream) {
+      stream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch (e) {}
+      });
+    }
+    if (videoRef.current) {
+      try {
+        videoRef.current.srcObject = null;
+      } catch (e) {}
+    }
+  };
+
+  const takeShot = () => {
+    if (capturedRef.current) return;
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    capturedRef.current = true;
+    try {
+      // On plafonne la largeur à 1024 px et on compresse en JPEG : l’image
+      // reste largement sous la limite de 2 Mo imposée par Face++.
+      const maxSide = 1024;
+      const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+      const width = Math.round(video.videoWidth * scale);
+      const height = Math.round(video.videoHeight * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, width, height);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      const base64 = dataUrl.split(',')[1] || '';
+      stopStream();
+      closeWebCamera({ uri: dataUrl, width, height, base64, mimeType: 'image/jpeg' });
+    } catch (e) {
+      capturedRef.current = false;
+      setError(errorMessage(e));
+      setStatus('error');
+    }
+  };
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    let cancelled = false;
+    const timers = [];
+
+    capturedRef.current = false;
+    setStatus('starting');
+    setError(null);
+    setCountdown(null);
+
+    const sleep = (ms) =>
+      new Promise((resolve) => {
+        const id = setTimeout(resolve, ms);
+        timers.push(id);
+      });
+
+    (async () => {
+      try {
+        const media = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
+        if (!media || !media.getUserMedia) {
+          throw new Error('Ce navigateur ne permet pas d’ouvrir la caméra. Utilisez Chrome, Edge ou Safari récent.');
+        }
+        const stream = await media.getUserMedia({
+          audio: false,
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch (e) {}
+          });
+          return;
+        }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (!video) throw new Error('La caméra n’a pas pu démarrer.');
+        video.srcObject = stream;
+        try {
+          await video.play();
+        } catch (e) {}
+        if (cancelled) return;
+        setStatus('live');
+        for (let n = 3; n >= 1; n -= 1) {
+          if (cancelled) return;
+          setCountdown(n);
+          await sleep(700);
+        }
+        if (cancelled) return;
+        setCountdown(null);
+        takeShot();
+      } catch (e) {
+        if (cancelled) return;
+        const message =
+          e && e.name === 'NotAllowedError'
+            ? 'Autorisez l’accès à la caméra dans le navigateur pour continuer.'
+            : e && e.name === 'NotFoundError'
+              ? 'Aucune caméra détectée sur cet appareil.'
+              : errorMessage(e);
+        setError(message);
+        setStatus('error');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
+      stopStream();
+    };
+  }, [visible, run]);
+
+  const cancel = () => {
+    stopStream();
+    closeWebCamera(null);
+  };
+
+  return (
+    <Modal visible={visible} animationType="fade" onRequestClose={cancel}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#03080C' }}>
+        <View style={st.modalTop}>
+          <View>
+            <Text style={st.modalTitle}>Capture Face ID</Text>
+            <Text style={st.modalSub}>Caméra en direct · capture automatique</Text>
+          </View>
+          <Pressable onPress={cancel} hitSlop={12}>
+            <Text style={st.close}>✕</Text>
+          </Pressable>
+        </View>
+
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18 }}>
+          <View style={st.webcamFrame}>
+            {Platform.OS === 'web'
+              ? React.createElement('video', {
+                  ref: videoRef,
+                  autoPlay: true,
+                  muted: true,
+                  playsInline: true,
+                  style: {
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    backgroundColor: '#000',
+                    borderRadius: 24,
+                  },
+                })
+              : null}
+
+            {status === 'live' && countdown ? (
+              <View style={st.webcamOverlay} pointerEvents="none">
+                <Text style={st.webcamCountdown}>{countdown}</Text>
+              </View>
+            ) : null}
+
+            {status === 'starting' ? (
+              <View style={st.webcamOverlay}>
+                <ActivityIndicator color={C.teal} />
+                <Text style={[st.muted, { marginTop: 10 }]}>Ouverture de la caméra…</Text>
+              </View>
+            ) : null}
+
+            {status === 'error' ? (
+              <View style={st.webcamOverlay}>
+                <Text style={[st.errorText, { textAlign: 'center', maxWidth: 320 }]}>{error}</Text>
+              </View>
+            ) : null}
+          </View>
+
+          <Text style={[st.muted, { textAlign: 'center', marginTop: 18, maxWidth: 360 }]}>
+            {status === 'live'
+              ? 'Placez votre visage au centre. La photo est prise automatiquement.'
+              : status === 'error'
+                ? 'Vérifiez l’autorisation caméra puis réessayez.'
+                : 'Préparation de la caméra…'}
+          </Text>
+
+          <View style={{ flexDirection: 'row', marginTop: 22 }}>
+            <View style={{ marginRight: 10 }}>
+              <Btn kind="ghost" label="Annuler" onPress={cancel} small />
+            </View>
+            {status === 'error' ? (
+              <Btn label="Réessayer" onPress={() => setRun((r) => r + 1)} small />
+            ) : (
+              <Btn
+                label="Capturer maintenant"
+                icon="◎"
+                onPress={takeShot}
+                small
+                disabled={status !== 'live'}
+              />
+            )}
+          </View>
+        </View>
+      </SafeAreaView>
+    </Modal>
+  );
+}
 
 function ScanModal({ visible, onClose, onIdentify, onContinue, onCreate, onDemo }) {
   const [phase, setPhase] = useState('camera');
@@ -1844,7 +2105,10 @@ export default function App() {
 
       <ScanModal
         visible={scanOpen}
-        onClose={() => setScanOpen(false)}
+        onClose={() => {
+          cancelWebCamera();
+          setScanOpen(false);
+        }}
         onIdentify={handleIdentify}
         onContinue={handleContinue}
         onCreate={() => {
@@ -1856,7 +2120,10 @@ export default function App() {
 
       <AddMemberModal
         visible={addOpen}
-        onClose={() => setAddOpen(false)}
+        onClose={() => {
+          cancelWebCamera();
+          setAddOpen(false);
+        }}
         onCreate={handleCreate}
         submitting={submitting}
       />
@@ -1871,6 +2138,8 @@ export default function App() {
         onRepay={handleRepay}
         busy={actionBusy}
       />
+
+      <WebCameraModal />
 
       {toast ? (
         <View
@@ -2350,6 +2619,31 @@ const st = StyleSheet.create({
     borderWidth: 2,
     borderColor: C.teal,
     backgroundColor: C.card,
+  },
+  webcamFrame: {
+    width: '100%',
+    maxWidth: 640,
+    aspectRatio: 4 / 3,
+    borderRadius: 24,
+    overflow: 'hidden',
+    backgroundColor: '#000',
+    borderWidth: 1,
+    borderColor: 'rgba(46,230,197,0.35)',
+  },
+  webcamOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(3,8,12,0.55)',
+  },
+  webcamCountdown: {
+    fontSize: 92,
+    fontWeight: '900',
+    color: C.teal,
   },
   scanTitle: {
     color: C.text,

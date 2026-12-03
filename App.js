@@ -1098,10 +1098,35 @@ function WebCameraModal() {
         if (!media || !media.getUserMedia) {
           throw new Error('Ce navigateur ne permet pas d’ouvrir la caméra. Utilisez Chrome, Edge ou Safari récent.');
         }
-        const stream = await media.getUserMedia({
+        let cameraTimer = null;
+        let timedOut = false;
+        const cameraStream = media.getUserMedia({
           audio: false,
           video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
         });
+        const stream = await Promise.race([
+          cameraStream.then((s) => {
+            if (!timedOut) return s;
+            s.getTracks().forEach((track) => {
+              try {
+                track.stop();
+              } catch (e) {}
+            });
+            throw new Error('Caméra expirée');
+          }),
+          new Promise((_, reject) => {
+            cameraTimer = setTimeout(() => {
+              timedOut = true;
+              const timeoutError = new Error(
+                'La caméra n’a pas répondu. Autorisez l’accès dans le navigateur puis réessayez.'
+              );
+              timeoutError.name = 'TimeoutError';
+              reject(timeoutError);
+            }, 15000);
+            timers.push(cameraTimer);
+          }),
+        ]);
+        if (cameraTimer) clearTimeout(cameraTimer);
         if (cancelled) {
           stream.getTracks().forEach((track) => {
             try {
@@ -1111,8 +1136,7 @@ function WebCameraModal() {
           return;
         }
         streamRef.current = stream;
-        const video = videoRef.current;
-        if (!video) throw new Error('La caméra n’a pas pu démarrer.');
+        const video = videoRef.current;        if (!video) throw new Error('La caméra n’a pas pu démarrer.');
         video.srcObject = stream;
         try {
           await video.play();
@@ -1134,7 +1158,9 @@ function WebCameraModal() {
             ? 'Autorisez l’accès à la caméra dans le navigateur pour continuer.'
             : e && e.name === 'NotFoundError'
               ? 'Aucune caméra détectée sur cet appareil.'
-              : errorMessage(e);
+              : e && e.name === 'NotReadableError'
+                ? 'La caméra est déjà utilisée par une autre application.'
+                : errorMessage(e);
         setError(message);
         setStatus('error');
       }

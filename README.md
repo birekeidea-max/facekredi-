@@ -7,8 +7,9 @@ authentification faciale configurable via Face++.
 
 - `App.js`, `index.js`, `app.json`, `package.json` : application Expo.
   `npx expo export -p web` produit le site statique dans `dist/`.
-- `api/[...path].py` : point d'entrée serverless Vercel qui réutilise le
-  backend Python existant.
+- `api/index.py` : point d'entrée serverless Vercel qui réutilise le backend
+  Python existant. `vercel.json` réécrit `/api/<reste>` vers
+  `/api?__p=<reste>` ; la fonction reconstitue le chemin d'origine.
 - `backend/` : serveur Python (`http.server`), base SQLite, agents IA et
   adaptateur Face++.
 - `vercel.json` : build Expo + sortie `dist` + fonction `/api/*`.

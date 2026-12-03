@@ -5,7 +5,7 @@ from pathlib import Path
 
 from app.core.config import HOST, PORT
 from app.core.utils import json_response, parse_body, ApiError, now_iso
-from app.db.sqlite import init_db
+from app.db.sqlite import init_db, database_backend
 from app.services import face_auth, store
 from app.agents import kyc as kyc_agent, credit as credit_agent, ops as ops_agent
 
@@ -60,6 +60,7 @@ class Handler(BaseHTTPRequestHandler):
                     'service':'FaceKredi',
                     'time':now_iso(),
                     'mode':'local_or_llm',
+                    'database': database_backend(),
                     'face_auth': face_auth.status(),
                 })
             if path == '/api/dashboard':
@@ -117,6 +118,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(400,'Descripteur facial invalide.')
                     store.enroll_face(member_id, [float(x) for x in desc], body.get('quality',0))
                 member=store.member_summary(member_id)
+                store.record_face_event(member_id, 'enroll', matched=True, score=body.get('quality',0), provider=face_auth.provider(), detail='Enrôlement facial')
                 return self._send(200, {'ok':True,'data':member})
             if path == '/api/face/identify':
                 desc=body.get('descriptor')
@@ -142,6 +144,15 @@ class Handler(BaseHTTPRequestHandler):
                     face=store.identify_face([float(x) for x in desc])
                 member=store.member_summary(face['best']['member_id']) if face.get('best') and face.get('match') else None
                 kyc=kyc_agent.run(face, member)
+                best=face.get('best') or {}
+                store.record_face_event(
+                    member['member']['id'] if member else best.get('member_id'),
+                    'identify',
+                    matched=bool(face.get('match')),
+                    score=best.get('score'),
+                    provider=face.get('provider') or face_auth.provider(),
+                    detail='Identification faciale',
+                )
                 store.record_agent_log(member['member']['id'] if member else None, 'kyc', {'face':face}, kyc)
                 return self._send(200, {'ok':True,'data':{'face':face,'member':member,'agents':{'kyc':kyc}}})
             if path == '/api/transactions/deposit':

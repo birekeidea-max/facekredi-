@@ -33,16 +33,23 @@ Le projet est prêt à être importé sur Vercel :
 - Ne jamais préfixer les secrets par `EXPO_PUBLIC_` : ils seraient exposés dans
   le bundle web.
 
-### Limite importante : stockage éphémère
+### Base de données hébergée (Turso)
 
-Vercel ne fournit pas de disque persistant. La base SQLite est donc écrite dans
-`/tmp` : elle fonctionne pendant la durée de vie de l'instance, mais les
-données peuvent être réinitialisées à froid. Pour une utilisation réelle :
+Vercel ne fournit pas de disque persistant : la base SQLite locale (`/tmp`)
+serait réinitialisée à chaque redéploiement. Le projet utilise donc **Turso**
+(base libSQL compatible SQLite) pour conserver en ligne les membres, les
+scans faciaux, l'épargne et les prêts.
 
-- héberger `backend/` sur un serveur avec disque persistant (Render, Railway,
-  Fly.io, VPS), ou
-- remplacer SQLite par une base distante (Postgres, Turso) avant la mise en
-  production.
+- L'intégration Vercel « Turso Cloud » crée automatiquement
+  `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` (Production + Preview).
+- Quand ces variables sont présentes, `backend/app/db/turso.py` prend le relais
+  et toutes les requêtes passent par l'API SQL-over-HTTP de Turso.
+- Sans ces variables (développement local), l'application utilise le fichier
+  SQLite habituel : aucun changement de comportement.
+- Les jetons restent **côté serveur** et ne sont jamais exposés au frontend.
+
+L'historique des identifications est stocké dans la table `face_events` et
+affiché dans l'activité récente et le compteur « Scans faciaux ».
 
 ## Authentification faciale Face++
 

@@ -42,3 +42,10 @@ FACE_API_BASE_URL = os.getenv(
 FACE_API_TIMEOUT = int(os.getenv('FACE_API_TIMEOUT','20'))
 FACE_API_THRESHOLD = float(os.getenv('FACE_API_THRESHOLD','75'))
 FACE_API_FACESET_OUTER_ID = os.getenv('FACE_API_FACESET_OUTER_ID','facekredi_members').strip()
+
+# Base de données hébergée (Turso / libSQL).
+# Renseignée automatiquement par l'intégration Vercel. Quand ces deux
+# variables existent, toutes les données (membres, scans faciaux, prêts,
+# épargne) sont persistées dans le cloud au lieu du fichier SQLite local.
+TURSO_DATABASE_URL = os.getenv('TURSO_DATABASE_URL','').strip()
+TURSO_AUTH_TOKEN = os.getenv('TURSO_AUTH_TOKEN','').strip()

@@ -2,6 +2,7 @@
 from pathlib import Path
 from ..core.config import DB_PATH
 from ..core.utils import now_iso
+from . import turso
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -80,6 +81,17 @@ CREATE TABLE IF NOT EXISTS face_provider_templates (
   FOREIGN KEY(member_id) REFERENCES members(id)
 );
 CREATE INDEX IF NOT EXISTS idx_face_provider_member ON face_provider_templates(member_id);
+CREATE TABLE IF NOT EXISTS face_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  member_id INTEGER,
+  kind TEXT NOT NULL, -- identify/enroll
+  matched INTEGER DEFAULT 0,
+  score REAL,
+  provider TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_face_events_created ON face_events(created_at);
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT,
@@ -88,11 +100,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 def get_conn():
+    if turso.enabled():
+        return turso.Connection()
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys=ON')
     return conn
+
+def database_backend():
+    return 'turso' if turso.enabled() else 'sqlite'
 
 def init_db():
     conn=get_conn()

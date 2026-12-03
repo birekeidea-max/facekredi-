@@ -124,6 +124,27 @@ def record_agent_log(member_id, agent, input_data, output_data):
     finally:
         conn.close()
 
+def record_face_event(member_id, kind, matched=False, score=None, provider=None, detail=None):
+    """Enregistre une identification ou un enrôlement facial (historique)."""
+    conn=get_conn()
+    try:
+        conn.execute(
+            'INSERT INTO face_events(member_id,kind,matched,score,provider,detail,created_at) '
+            'VALUES(?,?,?,?,?,?,?)',
+            (
+                int(member_id) if member_id not in (None, '') else None,
+                str(kind),
+                1 if matched else 0,
+                float(score) if score is not None else None,
+                provider,
+                detail,
+                now_iso(),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
 def add_savings(member_id, amount, note='Dépôt épargne'):
     amount=float(amount)
     if amount<=0: raise ValueError('Montant invalide')
@@ -218,11 +239,34 @@ def dashboard_stats():
         active=conn.execute("SELECT COUNT(*) c, COALESCE(SUM(amount),0) s FROM loans WHERE status IN ('active','approved')").fetchone()
         pending=conn.execute("SELECT COUNT(*) c FROM loans WHERE status='pending'").fetchone()['c']
         late=conn.execute("SELECT COUNT(*) c FROM members WHERE risk_profile='retard_recent'").fetchone()['c']
-        tx=conn.execute('SELECT t.*, m.full_name FROM transactions t JOIN members m ON m.id=t.member_id ORDER BY t.created_at DESC LIMIT 10').fetchall()
+        face_scans=conn.execute("SELECT COUNT(*) c FROM face_events WHERE kind='identify'").fetchone()['c']
+        face_enrollments=conn.execute("SELECT COUNT(*) c FROM face_events WHERE kind='enroll'").fetchone()['c']
+        tx=conn.execute('SELECT t.*, m.full_name FROM transactions t JOIN members m ON m.id=t.member_id ORDER BY t.created_at DESC, t.id DESC LIMIT 10').fetchall()
+        faces=conn.execute(
+            'SELECT f.*, m.full_name FROM face_events f LEFT JOIN members m ON m.id=f.member_id '
+            'ORDER BY f.created_at DESC, f.id DESC LIMIT 10'
+        ).fetchall()
+        activity=[dict(x) for x in tx if x['kind'] != 'face_enrolled']
+        for f in faces:
+            failed = f['kind'] == 'identify' and not f['matched']
+            activity.append({
+                'id': 'face-%s' % f['id'],
+                'kind': 'face_enrolled' if f['kind'] == 'enroll' else 'face_identified',
+                'amount': None,
+                'status': 'completed' if not failed else 'unmatched',
+                'details': (
+                    'Face ID enrôlée' if f['kind'] == 'enroll'
+                    else ('Scan facial sans correspondance' if failed else 'Scan facial réussi')
+                ),
+                'full_name': f['full_name'],
+                'created_at': f['created_at'],
+            })
+        activity.sort(key=lambda x: (x.get('created_at') or '', str(x.get('id'))), reverse=True)
         return {
             'members':members,'savings_total':float(savings or 0),'active_loans':active['c'],'active_loans_amount':float(active['s'] or 0),
             'pending_loans':pending,'late_profiles':late,
-            'recent_transactions':[dict(x) for x in tx]
+            'face_scans':face_scans,'face_enrollments':face_enrollments,
+            'recent_transactions':activity[:10]
         }
     finally:
         conn.close()

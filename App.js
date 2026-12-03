@@ -1776,6 +1776,7 @@ export default function App() {
       const list = (res.members || []).map(mapMember);
       setMembers(list);
       setDash(res.data || null);
+      setScans(Number((res.data && res.data.face_scans) || 0));
       setActivity(((res.data && res.data.recent_transactions) || []).map(mapActivity));
       setSelectedId((prev) => (prev && list.some((m) => m.id === prev) ? prev : list.length ? list[0].id : null));
       return list;

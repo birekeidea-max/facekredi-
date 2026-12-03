@@ -1,10 +1,10 @@
 """API FaceKredi exposée comme fonction serverless Vercel.
 
-Le backend Python d'origine (`http.server` + SQLite) est réutilisé tel quel.
-Vercel ne fournit pas de disque persistant : la base est donc stockée dans
-`/tmp`, ce qui suffit pour une démonstration mais pas pour de la production.
-Pour des données durables, héberger `backend/` sur un serveur avec disque
-persistant (Render, Railway, Fly.io, VPS) et pointer l'application dessus.
+Le backend Python d'origine (`http.server`) est réutilisé tel quel. Vercel ne
+fournit pas de disque persistant : en production, la base Turso hébergée
+(`TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`, injectées par l'intégration Vercel)
+est utilisée. Le fichier `/tmp` ne sert que de repli quand ces variables sont
+absentes.
 
 Routage : `vercel.json` réécrit `/api/<reste>` vers
 `/api/index?__p=<reste>`. Cette fonction reconstitue ensuite le chemin

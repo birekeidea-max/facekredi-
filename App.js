@@ -1143,13 +1143,16 @@ function WebCameraModal() {
         } catch (e) {}
         if (cancelled) return;
         setStatus('live');
-        for (let n = 3; n >= 1; n -= 1) {
+        // La caméra reste ouverte au moins 15 secondes : le temps de bien
+        // cadrer le visage avant la validation automatique.
+        setCountdown(15);
+        for (let n = 15; n >= 1; n -= 1) {
           if (cancelled) return;
           setCountdown(n);
-          await sleep(700);
+          await sleep(1000);
         }
         if (cancelled) return;
-        setCountdown(null);
+        setCountdown(0);
         takeShot();
       } catch (e) {
         if (cancelled) return;
@@ -1177,6 +1180,8 @@ function WebCameraModal() {
     stopStream();
     closeWebCamera(null);
   };
+
+  const progress = visible ? Math.min(1, (15 - (countdown == null ? 15 : countdown)) / 15) : 0;
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={cancel}>
@@ -1212,6 +1217,7 @@ function WebCameraModal() {
             {status === 'live' && countdown ? (
               <View style={st.webcamOverlay} pointerEvents="none">
                 <Text style={st.webcamCountdown}>{countdown}</Text>
+                <Text style={st.webcamCountLabel}>secondes</Text>
               </View>
             ) : null}
 
@@ -1231,11 +1237,15 @@ function WebCameraModal() {
 
           <Text style={[st.muted, { textAlign: 'center', marginTop: 18, maxWidth: 360 }]}>
             {status === 'live'
-              ? 'Placez votre visage au centre. La photo est prise automatiquement.'
+              ? 'Placez votre visage au centre. La caméra reste ouverte 15 secondes, puis la photo est validée automatiquement.'
               : status === 'error'
                 ? 'Vérifiez l’autorisation caméra puis réessayez.'
                 : 'Préparation de la caméra…'}
           </Text>
+
+          <View style={st.webcamProgressTrack}>
+            <View style={[st.webcamProgressFill, { width: `${Math.round(progress * 100)}%` }]} />
+          </View>
 
           <View style={{ flexDirection: 'row', marginTop: 22 }}>
             <View style={{ marginRight: 10 }}>
@@ -1245,11 +1255,10 @@ function WebCameraModal() {
               <Btn label="Réessayer" onPress={() => setRun((r) => r + 1)} small />
             ) : (
               <Btn
-                label="Capturer maintenant"
+                label={status === 'live' ? `Validation dans ${countdown || 0} s` : 'Préparation…'}
                 icon="◎"
-                onPress={takeShot}
                 small
-                disabled={status !== 'live'}
+                disabled
               />
             )}
           </View>
@@ -2667,9 +2676,30 @@ const st = StyleSheet.create({
     backgroundColor: 'rgba(3,8,12,0.55)',
   },
   webcamCountdown: {
-    fontSize: 92,
+    fontSize: 76,
     fontWeight: '900',
     color: C.teal,
+  },
+  webcamCountLabel: {
+    color: C.text,
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 2,
+    textTransform: 'uppercase',
+  },
+  webcamProgressTrack: {
+    width: '100%',
+    maxWidth: 640,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    marginTop: 16,
+    overflow: 'hidden',
+  },
+  webcamProgressFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: C.teal,
   },
   scanTitle: {
     color: C.text,

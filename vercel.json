@@ -1,6 +1,6 @@
 {
-  "buildCommand": "cd mobile && npm install && npx expo export -p web",
-  "outputDirectory": "mobile/dist",
+  "buildCommand": "npm install && npx expo export -p web",
+  "outputDirectory": "dist",
   "rewrites": [
     {
       "source": "/(.*)",

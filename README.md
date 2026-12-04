@@ -2,6 +2,17 @@
 
 Plateforme de microfinance pilotée par reconnaissance faciale et agents IA.
 
+## Tester l'application
+
+- **URL Expo Go (Snack)** : https://snack.expo.dev/@birekeidea/facekredi-mobile
+  Ouvrez ce lien sur votre téléphone, puis appuyez sur **Open in Expo Go** (ou
+  scannez le QR code affiché dans Snack avec l'application Expo Go).
+- **Application web (versions mobile et desktop)** : https://facekredi-sable.vercel.app
+
+> Le projet Snack est l'URL Expo Go à utiliser pour tester la solution mobile.
+> La version web est déployée sur la même API et permet une vérification
+> immédiate sans installation.
+
 ## Stack
 - **Backend**: Python 3 stdlib (http.server, sqlite3, urllib) + SQLite
 - **Frontend web**: HTML/CSS/JS vanilla, servi par le backend
@@ -110,7 +121,7 @@ simulations, les demandes de prêt, les décisions et les remboursements.
 Définir l'URL publique du backend avant le déploiement :
 
 ```bash
-EXPO_PUBLIC_API_URL=https://api.facekredi.com
+EXPO_PUBLIC_API_URL=https://facekredi-sable.vercel.app
 ```
 
 - En local : `EXPO_PUBLIC_API_URL=http://<IP-DU-PC>:8000`

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Easing,
   Image,
@@ -238,6 +239,46 @@ function friendlyError(e) {
     return 'Service injoignable. Vérifiez la connexion et réessayez.';
   }
   return msg;
+}
+
+function confirmAction(title, message) {
+  if (Platform.OS === 'web') {
+    let ok = true;
+    try {
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        ok = window.confirm(title + '\n\n' + message);
+      }
+    } catch (e) {
+      ok = true;
+    }
+    return Promise.resolve(ok);
+  }
+  return new Promise((resolve) => {
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: 'Annuler', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Supprimer', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: true, onDismiss: () => resolve(false) }
+    );
+  });
+}
+
+function parseNum(value) {
+  const cleaned = String(value == null ? '' : value).replace(',', '.').replace(/[^0-9.\-]/g, '');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function suggestedTotal(amount, months, rate) {
+  const a = parseNum(amount);
+  const d = parseNum(months);
+  const r = parseNum(rate);
+  if (a <= 0 || d <= 0 || r < 0) return 0;
+  const total = d >= 12 ? a * (1 + r / 100) * (d / 12) : a * (1 + (r / 100) * d / 12);
+  return Math.round(total * 100) / 100;
 }
 
 function normalizeBase(value) {
@@ -674,6 +715,7 @@ function HomeScreen({
   dash,
   onScan,
   onAdd,
+  onSelfRegister,
   onDemo,
   onTab,
   seeding,
@@ -705,6 +747,9 @@ function HomeScreen({
             <Btn label="Nouveau membre" icon="+" kind="ghost" onPress={onAdd} />
           </View>
         </View>
+        <Pressable onPress={onSelfRegister} style={{ marginTop: 14 }}>
+          <Text style={st.link}>Vous êtes nouveau ? Créez votre profil →</Text>
+        </Pressable>
       </View>
 
       <View style={st.statGrid}>
@@ -723,6 +768,9 @@ function HomeScreen({
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 14 }}>
             <View style={{ marginRight: 10, marginBottom: 8 }}>
               <Btn label="Créer un membre" onPress={onAdd} small />
+            </View>
+            <View style={{ marginRight: 10, marginBottom: 8 }}>
+              <Btn label="Je m'inscris" kind="ghost" onPress={onSelfRegister} small />
             </View>
             <View style={{ marginBottom: 8 }}>
               <Btn label="Charger la démo" kind="ghost" onPress={onDemo} small loading={seeding} />
@@ -773,7 +821,7 @@ function HomeScreen({
   );
 }
 
-function MembersScreen({ members, onAdd, onScan, onOpen, onDemo, seeding }) {
+function MembersScreen({ members, onAdd, onSelfRegister, onScan, onOpen, onDemo, seeding }) {
   const [query, setQuery] = useState('');
   const list = members.filter((m) =>
     (m.name + ' ' + m.phone + ' ' + (m.city || '')).toLowerCase().includes(query.toLowerCase())
@@ -796,6 +844,9 @@ function MembersScreen({ members, onAdd, onScan, onOpen, onDemo, seeding }) {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 14 }}>
             <View style={{ marginRight: 10, marginBottom: 8 }}>
               <Btn label="Créer un membre" onPress={onAdd} small />
+            </View>
+            <View style={{ marginRight: 10, marginBottom: 8 }}>
+              <Btn label="Je m'inscris" kind="ghost" onPress={onSelfRegister} small />
             </View>
             <View style={{ marginBottom: 8 }}>
               <Btn label="Profils démo" kind="ghost" onPress={onDemo} small loading={seeding} />
@@ -870,19 +921,60 @@ function CreditScreen({
   onRetry,
   onRequest,
   onAdd,
+  onSelfRegister,
 }) {
-  const [amount, setAmount] = useState(150);
-  const [months, setMonths] = useState(3);
+  const [amount, setAmount] = useState('150');
+  const [months, setMonths] = useState('3');
+  const [rateInput, setRateInput] = useState('');
+  const [totalInput, setTotalInput] = useState('');
+  const [rateTouched, setRateTouched] = useState(false);
+  const [totalTouched, setTotalTouched] = useState(false);
   const member = members.find((m) => m.id === selectedId) || members[0] || null;
+
+  const amountNum = parseNum(amount);
+  const monthsNum = Math.floor(parseNum(months));
+
+  // Tant que l'opérateur ne saisit rien, on affiche le taux suggéré par
+  // l'analyse et le total recalculé à partir de ce taux. Dès qu'il saisit une
+  // valeur, sa saisie est conservée telle quelle.
+  const autoRate = simulation ? Number(simulation.rate) || 0 : 0;
+  const rateNum = rateTouched ? parseNum(rateInput) : autoRate;
+  const rateDisplay = rateTouched ? rateInput : simulation ? String(autoRate) : '';
+  const autoTotal = suggestedTotal(amount, months, rateNum);
+  const totalNum = totalTouched ? parseNum(totalInput) : autoTotal;
+  const totalDisplay = totalTouched ? totalInput : autoTotal > 0 ? String(autoTotal) : '';
+
+  const monthly = totalNum > 0 && monthsNum > 0 ? totalNum / monthsNum : 0;
+  const termsReady = !!simulation || (rateTouched && totalTouched);
+  const valid = termsReady && amountNum > 0 && monthsNum > 0 && rateNum >= 0 && totalNum > 0;
+
+  // Nouveau membre sélectionné : on repart des valeurs suggérées.
+  useEffect(() => {
+    setRateTouched(false);
+    setTotalTouched(false);
+    setRateInput('');
+    setTotalInput('');
+  }, [member && member.id]);
 
   useEffect(() => {
     if (!member) {
       onSimulate(null);
       return;
     }
-    const timer = setTimeout(() => onSimulate(member.id, amount, months), 320);
+    if (amountNum <= 0 || monthsNum <= 0) return;
+    const timer = setTimeout(() => onSimulate(member.id, amountNum, monthsNum), 320);
     return () => clearTimeout(timer);
-  }, [member && member.id, amount, months]);
+  }, [member && member.id, amountNum, monthsNum]);
+
+  const recompute = () => {
+    setTotalTouched(false);
+    setTotalInput('');
+  };
+
+  const submit = () => {
+    if (!member || !valid) return;
+    onRequest(member, { amount: amountNum, months: monthsNum, rate: rateNum, total: totalNum });
+  };
 
   if (!member) {
     return (
@@ -893,8 +985,13 @@ function CreditScreen({
           <Text style={[st.muted, { marginTop: 6 }]}>
             Créez un membre avec sa Face ID pour lancer une simulation de prêt.
           </Text>
-          <View style={{ marginTop: 14 }}>
-            <Btn label="Créer un membre" onPress={onAdd} small />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 14 }}>
+            <View style={{ marginRight: 10, marginBottom: 8 }}>
+              <Btn label="Créer un membre" onPress={onAdd} small />
+            </View>
+            <View style={{ marginBottom: 8 }}>
+              <Btn label="Je m'inscris" kind="ghost" onPress={onSelfRegister} small />
+            </View>
           </View>
         </View>
       </ScrollView>
@@ -918,18 +1015,47 @@ function CreditScreen({
       </ScrollView>
 
       <View style={st.card}>
-        <Text style={st.selectorLabel}>Montant demandé</Text>
-        <View style={st.wrapRow}>
-          {[100, 150, 250, 500].map((v) => (
-            <Chip key={v} label={money(v)} active={amount === v} onPress={() => setAmount(v)} />
-          ))}
+        <Field
+          label="Montant demandé ($)"
+          value={amount}
+          onChangeText={(v) => setAmount(String(v).replace(/[^0-9.,]/g, ''))}
+          placeholder="Ex. 150"
+          keyboardType="numeric"
+        />
+        <Field
+          label="Délai de remboursement (mois)"
+          value={months}
+          onChangeText={(v) => setMonths(String(v).replace(/[^0-9]/g, ''))}
+          placeholder="Ex. 3"
+          keyboardType="numeric"
+        />
+        <Field
+          label="Pourcentage à rembourser (%)"
+          value={rateDisplay}
+          onChangeText={(v) => {
+            setRateTouched(true);
+            setRateInput(String(v).replace(/[^0-9.,]/g, ''));
+          }}
+          placeholder="Ex. 5"
+          keyboardType="numeric"
+        />
+        <Field
+          label="Total à rembourser ($)"
+          value={totalDisplay}
+          onChangeText={(v) => {
+            setTotalTouched(true);
+            setTotalInput(String(v).replace(/[^0-9.,]/g, ''));
+          }}
+          placeholder="Total convenu avec le membre"
+          keyboardType="numeric"
+        />
+        <View style={[st.rowBetween, { marginTop: 4 }]}>
+          <Text style={st.muted}>Mensualité calculée</Text>
+          <Text style={st.valueText}>{money(monthly, 2)}</Text>
         </View>
-        <Text style={[st.selectorLabel, { marginTop: 16 }]}>Durée</Text>
-        <View style={st.wrapRow}>
-          {[1, 3, 6, 12].map((v) => (
-            <Chip key={v} label={v + ' mois'} active={months === v} onPress={() => setMonths(v)} />
-          ))}
-        </View>
+        <Pressable onPress={recompute} style={{ marginTop: 10 }}>
+          <Text style={st.link}>Recalculer le total automatiquement</Text>
+        </Pressable>
       </View>
 
       {loading && !sim ? (
@@ -951,18 +1077,18 @@ function CreditScreen({
       {sim ? (
         <React.Fragment>
           <View style={[st.card, { backgroundColor: 'rgba(46,230,197,0.06)', borderColor: 'rgba(46,230,197,0.25)' }]}>
-            <Text style={st.selectorLabel}>Mensualité estimée</Text>
-            <Text style={st.bigAmount}>{money(sim.monthly, 2)}</Text>
+            <Text style={st.selectorLabel}>Conditions du prêt</Text>
+            <Text style={st.bigAmount}>{money(monthly, 2)}</Text>
             <View style={[st.rowBetween, { marginTop: 10 }]}>
               <Text style={st.muted}>Total à rembourser</Text>
-              <Text style={st.valueText}>{money(sim.total, 2)}</Text>
+              <Text style={st.valueText}>{money(totalNum, 2)}</Text>
             </View>
             <View style={[st.rowBetween, { marginTop: 6 }]}>
-              <Text style={st.muted}>Taux appliqué</Text>
-              <Text style={st.valueText}>{fmt(sim.rate, 2)} %</Text>
+              <Text style={st.muted}>Pourcentage convenu</Text>
+              <Text style={st.valueText}>{fmt(rateNum, 2)} %</Text>
             </View>
             <View style={[st.rowBetween, { marginTop: 6 }]}>
-              <Text style={st.muted}>Montant suggéré</Text>
+              <Text style={st.muted}>Montant suggéré (analyse)</Text>
               <Text style={st.valueText}>{money(sim.suggested, 2)}</Text>
             </View>
           </View>
@@ -992,8 +1118,8 @@ function CreditScreen({
 
       <Btn
         label="Enregistrer la demande de prêt"
-        onPress={() => onRequest(member, amount, months)}
-        disabled={!sim}
+        onPress={submit}
+        disabled={!valid}
         loading={requesting}
       />
     </ScrollView>
@@ -1465,7 +1591,8 @@ function ScanModal({ visible, onClose, onIdentify, onContinue, onCreate, onDemo 
   );
 }
 
-function AddMemberModal({ visible, onClose, onCreate, submitting }) {
+function AddMemberModal({ visible, onClose, onCreate, submitting, mode }) {
+  const self = mode === 'self';
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [business, setBusiness] = useState('');
@@ -1537,8 +1664,10 @@ function AddMemberModal({ visible, onClose, onCreate, submitting }) {
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={st.modalTop}>
             <View>
-              <Text style={st.modalTitle}>Nouveau membre</Text>
-              <Text style={st.modalSub}>KYC · enrôlement biométrique</Text>
+              <Text style={st.modalTitle}>{self ? 'Créer mon profil' : 'Nouveau membre'}</Text>
+              <Text style={st.modalSub}>
+                {self ? 'Inscription · Face ID personnelle' : 'KYC · enrôlement biométrique'}
+              </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={12}>
               <Text style={st.close}>✕</Text>
@@ -1560,18 +1689,26 @@ function AddMemberModal({ visible, onClose, onCreate, submitting }) {
             <Field label="Activité" value={business} onChangeText={setBusiness} placeholder="Ex. Commerce de tissus" />
             <Field label="Ville" value={city} onChangeText={setCity} placeholder="Ex. Dakar" />
 
-            <Text style={st.label}>Profil de risque</Text>
-            <View style={st.wrapRow}>
-              {Object.keys(RISK).map((key) => (
-                <Chip
-                  key={key}
-                  label={RISK[key].label}
-                  active={risk === key}
-                  onPress={() => setRisk(key)}
-                  color={RISK[key].color}
-                />
-              ))}
-            </View>
+            {self ? (
+              <Text style={[st.muted, { marginBottom: 12 }]}>
+                Votre profil sera créé avec le statut « Normal ». L’équipe pourra l’ajuster ensuite.
+              </Text>
+            ) : (
+              <React.Fragment>
+                <Text style={st.label}>Profil de risque</Text>
+                <View style={st.wrapRow}>
+                  {Object.keys(RISK).map((key) => (
+                    <Chip
+                      key={key}
+                      label={RISK[key].label}
+                      active={risk === key}
+                      onPress={() => setRisk(key)}
+                      color={RISK[key].color}
+                    />
+                  ))}
+                </View>
+              </React.Fragment>
+            )}
 
             <View style={st.captureBox}>
               {facePhoto ? (
@@ -1585,7 +1722,9 @@ function AddMemberModal({ visible, onClose, onCreate, submitting }) {
               <Text style={[st.muted, { textAlign: 'center', marginTop: 4, marginBottom: 12 }]}>
                 {face
                   ? 'Le visage est associé à ce profil pour la reconnaissance automatique.'
-                  : 'La caméra s’ouvre pour capturer le visage du membre.'}
+                  : self
+                    ? 'La caméra s’ouvre pour capturer votre visage.'
+                    : 'La caméra s’ouvre pour capturer le visage du membre.'}
               </Text>
               {!face ? (
                 <Btn
@@ -1607,9 +1746,15 @@ function AddMemberModal({ visible, onClose, onCreate, submitting }) {
               </View>
             ) : null}
 
-            <Btn label="Créer le membre + Face ID" onPress={submit} loading={submitting} />
+            <Btn
+              label={self ? 'Créer mon profil + Face ID' : 'Créer le membre + Face ID'}
+              onPress={submit}
+              loading={submitting}
+            />
             <Text style={[st.muted, { fontSize: 11, textAlign: 'center', marginTop: 12 }]}>
-              Les données sont enregistrées de façon sécurisée.
+              {self
+                ? 'Vos informations et votre Face ID sont enregistrées de façon sécurisée.'
+                : 'Les données sont enregistrées de façon sécurisée.'}
             </Text>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -1618,7 +1763,7 @@ function AddMemberModal({ visible, onClose, onCreate, submitting }) {
   );
 }
 
-function MemberSheet({ member, onClose, onDeposit, onCredit, onScan, onApprove, onRepay, busy }) {
+function MemberSheet({ member, onClose, onDeposit, onCredit, onScan, onApprove, onRepay, onDelete, busy }) {
   if (!member) return null;
   const loans = member.loans || [];
   const active = loans.filter((l) => ['active', 'pending', 'approved'].includes(l.status)).length;
@@ -1730,6 +1875,18 @@ function MemberSheet({ member, onClose, onDeposit, onCredit, onScan, onApprove, 
                 </View>
               ))
             )}
+
+            <Pressable
+              onPress={() => onDelete(member)}
+              disabled={busy}
+              style={({ pressed }) => [
+                st.deleteBtn,
+                busy && { opacity: 0.45 },
+                pressed && !busy && { opacity: 0.7 },
+              ]}
+            >
+              <Text style={st.deleteText}>Supprimer ce membre</Text>
+            </Pressable>
           </ScrollView>
         </View>
       </View>
@@ -1752,6 +1909,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(null);
   const [scanOpen, setScanOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [addMode, setAddMode] = useState('operator');
   const [sheetId, setSheetId] = useState(null);
   const [toast, setToast] = useState(null);
   const [scans, setScans] = useState(0);
@@ -1768,6 +1926,16 @@ export default function App() {
   const sheetMember = members.find((m) => m.id === sheetId) || null;
 
   const notify = (text, tone = 'teal') => setToast({ text, tone });
+
+  const openAdd = () => {
+    setAddMode('operator');
+    setAddOpen(true);
+  };
+
+  const openSelfRegister = () => {
+    setAddMode('self');
+    setAddOpen(true);
+  };
 
   const refreshAll = async (base, quiet) => {
     setRefreshing(true);
@@ -1830,7 +1998,7 @@ export default function App() {
       setSelectedId(id);
       setAddOpen(false);
       setSheetId(id);
-      notify('Membre créé et Face ID enrôlée', 'teal');
+      notify(addMode === 'self' ? 'Votre profil a été créé avec votre Face ID' : 'Membre créé et Face ID enrôlée', 'teal');
     } catch (e) {
       const msg = errorMessage(e);
       notify('Erreur création : ' + msg, 'red');
@@ -2009,7 +2177,9 @@ export default function App() {
     if (focusMember) handleSimulate(focusMember.id, credit.amount || 150, credit.months || 3);
   };
 
-  const handleRequest = async (member, amount, months) => {
+  const handleRequest = async (member, terms) => {
+    const amount = terms.amount;
+    const months = terms.months;
     setActionBusy(true);
     try {
       const res = await apiRequest(apiBase, '/api/loans/request', {
@@ -2018,6 +2188,8 @@ export default function App() {
           member_id: member.id,
           amount,
           duration_months: months,
+          interest_rate: terms.rate,
+          total_due: terms.total,
           reason: 'Demande via application mobile FaceKredi',
         },
       });
@@ -2075,6 +2247,26 @@ export default function App() {
     }
   };
 
+  const handleDelete = async (member) => {
+    const ok = await confirmAction(
+      'Supprimer ce membre ?',
+      member.name + ' et toutes ses données (épargne, prêts, historique, Face ID) seront définitivement supprimés.'
+    );
+    if (!ok) return;
+    setActionBusy(true);
+    try {
+      await apiRequest(apiBase, '/api/members/' + member.id, { method: 'DELETE' });
+      setSheetId(null);
+      setSelectedId((prev) => (prev === member.id ? null : prev));
+      await refreshAll(apiBase, true);
+      notify('Membre supprimé', 'amber');
+    } catch (e) {
+      notify('Erreur suppression : ' + errorMessage(e), 'red');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const openCredit = (id) => {
     setSelectedId(id);
     setSheetId(null);
@@ -2101,7 +2293,8 @@ export default function App() {
           scans={scans}
           dash={dash}
           onScan={() => setScanOpen(true)}
-          onAdd={() => setAddOpen(true)}
+          onAdd={openAdd}
+          onSelfRegister={openSelfRegister}
           onDemo={handleDemo}
           onTab={setTab}
           seeding={seeding}
@@ -2111,7 +2304,8 @@ export default function App() {
       {tab === 'members' ? (
         <MembersScreen
           members={members}
-          onAdd={() => setAddOpen(true)}
+          onAdd={openAdd}
+          onSelfRegister={openSelfRegister}
           onScan={() => setScanOpen(true)}
           onOpen={(m) => setSheetId(m.id)}
           onDemo={handleDemo}
@@ -2131,7 +2325,8 @@ export default function App() {
           onSimulate={handleSimulate}
           onRetry={retrySimulation}
           onRequest={handleRequest}
-          onAdd={() => setAddOpen(true)}
+          onAdd={openAdd}
+          onSelfRegister={openSelfRegister}
         />
       ) : null}
 
@@ -2149,13 +2344,14 @@ export default function App() {
         onContinue={handleContinue}
         onCreate={() => {
           setScanOpen(false);
-          setAddOpen(true);
+          openAdd();
         }}
         onDemo={handleDemo}
       />
 
       <AddMemberModal
         visible={addOpen}
+        mode={addMode}
         onClose={() => {
           cancelWebCamera();
           setAddOpen(false);
@@ -2172,6 +2368,7 @@ export default function App() {
         onScan={openScanFromSheet}
         onApprove={handleApprove}
         onRepay={handleRepay}
+        onDelete={handleDelete}
         busy={actionBusy}
       />
 
@@ -2435,6 +2632,20 @@ const st = StyleSheet.create({
     borderRadius: 12,
   },
   btnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+  },
+  deleteBtn: {
+    marginTop: 26,
+    paddingVertical: 13,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,122,138,0.35)',
+    backgroundColor: 'rgba(255,122,138,0.08)',
+    alignItems: 'center',
+  },
+  deleteText: {
+    color: C.red,
     fontSize: 12.5,
     fontWeight: '800',
   },

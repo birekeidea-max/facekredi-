@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS loans (
   amount REAL NOT NULL,
   duration_months INTEGER NOT NULL,
   interest_rate REAL NOT NULL,
+  total_due REAL, -- total à rembourser fixé par l'opérateur (optionnel)
   status TEXT NOT NULL, -- pending/approved/rejected/active/repaid
   reason TEXT,
   approved_by TEXT,
@@ -111,11 +112,27 @@ def get_conn():
 def database_backend():
     return 'turso' if turso.enabled() else 'sqlite'
 
+def _ensure_column(conn, table, column, ddl):
+    """Ajoute une colonne aux bases existantes (schéma déjà créé)."""
+    try:
+        names=[r['name'] for r in conn.execute('PRAGMA table_info(%s)' % table).fetchall()]
+        if column in names:
+            return
+    except Exception:
+        pass
+    try:
+        conn.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, column, ddl))
+        conn.commit()
+    except Exception as exc:
+        if 'duplicate column' not in str(exc).lower():
+            raise
+
 def init_db():
     conn=get_conn()
     try:
         conn.executescript(SCHEMA)
         conn.commit()
+        _ensure_column(conn, 'loans', 'total_due', 'REAL')
     finally:
         conn.close()
 

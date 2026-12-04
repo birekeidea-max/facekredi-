@@ -173,7 +173,11 @@ class Handler(BaseHTTPRequestHandler):
                 member_id=int(body.get('member_id')); amount=float(body.get('amount')); duration=int(body.get('duration_months'))
                 member=store.member_summary(member_id)
                 if not member: raise ApiError(404,'Membre introuvable')
-                req=store.create_loan_request(member_id,amount,duration, body.get('reason','Demande client'))
+                req=store.create_loan_request(
+                    member_id, amount, duration, body.get('reason','Demande client'),
+                    interest_rate=body.get('interest_rate'),
+                    total_due=body.get('total_due'),
+                )
                 member=store.member_summary(member_id)
                 credit=credit_agent.run(member, req['simulation'])
                 ops=ops_agent.run(member,'loan_request',{'amount':amount,'loan_id':req['loan_id']})
@@ -197,6 +201,27 @@ class Handler(BaseHTTPRequestHandler):
                 store.record_agent_log(result['member_id'],'ops', {'loan_id':loan_id,'amount':amount}, ops)
                 return self._send(200, {'ok':True,'data':{'result':result,'member':member},'agents':{'ops':ops}})
             raise ApiError(404,'Route introuvable')
+        except ApiError as e:
+            self._send(e.status, {'ok':False,'error':e.message,'details':e.details})
+        except Exception as e:
+            self._send(500, {'ok':False,'error':'Erreur serveur','details':str(e)})
+
+    def do_DELETE(self):
+        try:
+            parsed=urlparse(self.path)
+            path=parsed.path
+            m=re.match(r'^/api/members/(\d+)$', path)
+            if not m:
+                raise ApiError(404,'Route introuvable')
+            member_id=int(m.group(1))
+            if face_auth.provider()=='facepp' and face_auth.ready():
+                try:
+                    face_auth.remove_member_faces(member_id)
+                except Exception:
+                    pass
+            if not store.delete_member(member_id):
+                raise ApiError(404,'Membre introuvable')
+            return self._send(200, {'ok':True,'data':{'deleted':member_id}})
         except ApiError as e:
             self._send(e.status, {'ok':False,'error':e.message,'details':e.details})
         except Exception as e:

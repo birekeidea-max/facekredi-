@@ -212,15 +212,34 @@ def simulate_loan(member_id, amount, duration_months):
         ]
     }
 
-def create_loan_request(member_id, amount, duration_months, reason='Demande client'):
+def create_loan_request(member_id, amount, duration_months, reason='Demande client', interest_rate=None, total_due=None):
+    """Crée une demande de prêt.
+
+    `interest_rate` (pourcentage) et `total_due` (total à rembourser) peuvent
+    être saisis manuellement par l'opérateur. S'ils sont absents, la simulation
+    automatique fournit les valeurs par défaut.
+    """
     sim=simulate_loan(member_id, amount, duration_months)
+    amount=float(amount)
+    duration_months=int(duration_months)
+    rate=float(interest_rate) if interest_rate not in (None, '') else float(sim['interest_rate'])
+    total=float(total_due) if total_due not in (None, '') else float(sim['total_due'])
+    if amount<=0 or duration_months<=0:
+        raise ValueError('Paramètres prêt invalides')
+    if rate<0:
+        raise ValueError('Pourcentage de remboursement invalide')
+    if total<=0:
+        raise ValueError('Total à rembourser invalide')
+    sim['interest_rate']=round(rate,2)
+    sim['total_due']=round(total,2)
+    sim['monthly_payment']=round(total/duration_months,2)
     conn=get_conn()
     try:
-        cur=conn.execute('INSERT INTO loans(member_id,amount,duration_months,interest_rate,status,reason,approved_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',(
-            member_id, float(amount), int(duration_months), sim['interest_rate'], 'pending', reason, None, now_iso(), now_iso()
+        cur=conn.execute('INSERT INTO loans(member_id,amount,duration_months,interest_rate,total_due,status,reason,approved_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(
+            member_id, amount, duration_months, sim['interest_rate'], sim['total_due'], 'pending', reason, None, now_iso(), now_iso()
         ))
         loan_id=cur.lastrowid
-        conn.execute('INSERT INTO transactions(member_id,kind,amount,status,details,created_at) VALUES(?,?,?,?,?,?)',(member_id,'loan_requested',float(amount),'pending',reason,now_iso()))
+        conn.execute('INSERT INTO transactions(member_id,kind,amount,status,details,created_at) VALUES(?,?,?,?,?,?)',(member_id,'loan_requested',amount,'pending',reason,now_iso()))
         conn.commit()
         return {'loan_id':loan_id,'simulation':sim}
     finally:
@@ -248,12 +267,33 @@ def repay_loan(loan_id, amount):
         if not loan: raise ValueError('Prêt introuvable')
         conn.execute('INSERT INTO repayments(loan_id,amount,created_at) VALUES(?,?,?)',(loan_id,amount,now_iso()))
         paid=conn.execute('SELECT COALESCE(SUM(amount),0) t FROM repayments WHERE loan_id=?',(loan_id,)).fetchone()['t']
-        total_due=round(float(loan['amount'])*(1+float(loan['interest_rate'])/100*int(loan['duration_months'])/12),2)
+        stored_total=row_to_dict(loan).get('total_due')
+        if stored_total is not None:
+            total_due=round(float(stored_total),2)
+        else:
+            total_due=round(float(loan['amount'])*(1+float(loan['interest_rate'])/100*int(loan['duration_months'])/12),2)
         status='repaid' if paid+1e-6>=total_due else 'active'
         conn.execute('UPDATE loans SET status=?, updated_at=? WHERE id=?',(status,now_iso(),loan_id))
         conn.execute('INSERT INTO transactions(member_id,kind,amount,status,details,created_at) VALUES(?,?,?,?,?,?)',(loan['member_id'],'loan_repayment',amount,status,f'Remboursement prêt #{loan_id}',now_iso()))
         conn.commit()
         return {'member_id':loan['member_id'],'status':status,'paid':float(paid),'total_due':total_due}
+    finally:
+        conn.close()
+
+def delete_member(member_id):
+    """Supprime un membre et toutes ses données associées (admin)."""
+    conn=get_conn()
+    try:
+        m=conn.execute('SELECT id FROM members WHERE id=?',(member_id,)).fetchone()
+        if not m:
+            return False
+        conn.execute('DELETE FROM repayments WHERE loan_id IN (SELECT id FROM loans WHERE member_id=?)',(member_id,))
+        for table in ('loans','savings','transactions','agent_logs','face_events',
+                      'face_provider_templates','face_templates'):
+            conn.execute('DELETE FROM '+table+' WHERE member_id=?',(member_id,))
+        conn.execute('DELETE FROM members WHERE id=?',(member_id,))
+        conn.commit()
+        return True
     finally:
         conn.close()
 

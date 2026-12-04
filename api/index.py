@@ -51,3 +51,7 @@ class handler(Handler):
     def do_POST(self):
         self._restore_path()
         return super().do_POST()
+
+    def do_DELETE(self):
+        self._restore_path()
+        return super().do_DELETE()

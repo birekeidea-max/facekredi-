@@ -215,6 +215,13 @@ def _delete_template(template_id):
         conn.close()
 
 
+def remove_member_faces(member_id):
+    """Supprime les gabarits Face++ d'un membre (au mieux)."""
+    for old in _member_templates(int(member_id)):
+        _remove_face(old.get('faceset_token') or '', old['face_token'])
+        _delete_template(old['id'])
+
+
 def _remove_face(faceset_token, face_token):
     try:
         _post(

@@ -257,17 +257,6 @@ def repay_loan(loan_id, amount):
     finally:
         conn.close()
 
-def purge_demo_data():
-    """Supprime toutes les données métier (maintenance exceptionnelle)."""
-    conn=get_conn()
-    try:
-        for table in ('repayments','loans','savings','transactions','agent_logs',
-                      'face_events','face_templates','face_provider_templates','members'):
-            conn.execute('DELETE FROM ' + table)
-        conn.commit()
-    finally:
-        conn.close()
-
 def dashboard_stats():
     conn=get_conn()
     try:

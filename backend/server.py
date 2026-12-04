@@ -63,9 +63,6 @@ class Handler(BaseHTTPRequestHandler):
                     'database': database_backend(),
                     'face_auth': face_auth.status(),
                 })
-            if path == '/api/maintenance/purge' and self.headers.get('x-maint-token') == '1b1d191b20cf4766bcb22425107646797157dba24546457d8d5032f634be12aa':
-                store.purge_demo_data()
-                return self._send(200, {'ok':True,'data':store.dashboard_stats()})
             if path == '/api/dashboard':
                 return self._send(200, {'ok':True,'data': store.dashboard_stats(), 'members': store.get_all_members()})
             if path == '/api/members':

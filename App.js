@@ -71,9 +71,11 @@ const TABS = [
  * En production / déploiement, définir EXPO_PUBLIC_API_URL dans l’environnement
  * de build (EAS, Vercel, Docker, etc.) :
  *
- *   EXPO_PUBLIC_API_URL=https://api.facekredi.com
+ *   EXPO_PUBLIC_API_URL=https://facekredi-sable.vercel.app
  *
- * L’adresse locale ci-dessous ne sert qu’au développement dans Snack / Expo Go.
+ * Sans variable d’environnement, l’application utilise l’API de production
+ * (fonctionne dans Expo Go / Snack). Le backend local n’est utilisé que sur
+ * localhost ou sur une IP de réseau local.
  */
 function readApiEnv() {
   if (typeof process === 'undefined' || !process.env) return '';
@@ -96,13 +98,19 @@ function cleanBase(value) {
 
 function readDevHostApi() {
   // Expo Go expose l’adresse du serveur de développement : on en déduit
-  // automatiquement l’IP du PC, même si elle change de réseau.
+  // automatiquement l’IP du PC, même si elle change de réseau. On ne le fait
+  // que pour une adresse de réseau local ; sinon (Snack, tunnel Expo) on
+  // utilise l’API de production.
   try {
     const scriptURL =
       (NativeModules.SourceCode && NativeModules.SourceCode.scriptURL) || '';
     const match = String(scriptURL).match(/:\/\/([^/:]+)/);
     const host = match ? match[1] : '';
-    if (host && host !== 'localhost' && host !== '127.0.0.1') {
+    const isPrivate =
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+    if (isPrivate) {
       return 'http://' + host + ':8000';
     }
   } catch (e) {}
@@ -111,30 +119,33 @@ function readDevHostApi() {
 
 function webApiBase() {
   // Export web déployé (Vercel) : l'API serverless est servie sur la même
-  // origine que l'application. Dans Snack / Expo dev, on garde le backend local.
+  // origine que l'application. Sur un poste local on garde le backend local ;
+  // dans l'éditeur Snack / le runtime Expo on vise l'API de production.
   try {
     if (typeof window !== 'undefined' && window.location) {
       const host = String(window.location.hostname || '').toLowerCase();
-      const isDevHost =
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
+      const isLocal = host === 'localhost' || host === '127.0.0.1';
+      const isSnackHost =
         host.endsWith('.expo.dev') ||
-        host.endsWith('.expo.io');
-      if (!isDevHost && window.location.origin) {
+        host.endsWith('.expo.io') ||
+        host.endsWith('.eascdn.net');
+      if (isLocal) return LOCAL_WEB_API;
+      if (isSnackHost) return PROD_API_URL;
+      if (window.location.origin) {
         return window.location.origin;
       }
     }
   } catch (e) {}
-  return LOCAL_WEB_API;
+  return PROD_API_URL;
 }
 
 const ENV_API_URL = cleanBase(readApiEnv());
+const PROD_API_URL = 'https://facekredi-sable.vercel.app';
 const LOCAL_WEB_API = 'http://127.0.0.1:8000';
-const LOCAL_LAN_API = 'http://10.0.0.113:8000';
 const DEV_HOST_API = Platform.OS === 'web' ? '' : readDevHostApi();
 const DEFAULT_API =
   ENV_API_URL ||
-  (Platform.OS === 'web' ? webApiBase() : DEV_HOST_API || LOCAL_LAN_API);
+  (Platform.OS === 'web' ? webApiBase() : DEV_HOST_API || PROD_API_URL);
 
 const DEMO_PROFILES = [
   {

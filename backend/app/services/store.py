@@ -11,7 +11,7 @@ def member_summary(member_id):
         savings=conn.execute("SELECT COALESCE(SUM(CASE WHEN type='deposit' THEN amount ELSE -amount END),0) as total FROM savings WHERE member_id=?",(member_id,)).fetchone()['total']
         loans=conn.execute('SELECT * FROM loans WHERE member_id=? ORDER BY created_at DESC',(member_id,)).fetchall()
         repayments=conn.execute('SELECT r.*, l.member_id FROM repayments r JOIN loans l ON l.id=r.loan_id WHERE l.member_id=?',(member_id,)).fetchall()
-        tx=conn.execute('SELECT * FROM transactions WHERE member_id=? ORDER BY created_at DESC LIMIT 20',(member_id,)).fetchall()
+        tx=conn.execute('SELECT * FROM transactions WHERE member_id=? ORDER BY created_at DESC, id DESC LIMIT 20',(member_id,)).fetchall()
         return {
             'member':row_to_dict(m),
             'savings_balance': float(savings or 0),
@@ -23,16 +23,42 @@ def member_summary(member_id):
         conn.close()
 
 def get_all_members():
+    # Requêtes groupées : le tableau de bord reste rapide même quand la base
+    # hébergée (Turso) ajoute une latence réseau par requête.
     conn=get_conn()
     try:
         rows=conn.execute('SELECT * FROM members ORDER BY id DESC').fetchall()
+        if not rows:
+            return []
+        savings={r['member_id']: float(r['total'] or 0) for r in conn.execute(
+            "SELECT member_id, COALESCE(SUM(CASE WHEN type='deposit' THEN amount ELSE -amount END),0) total "
+            'FROM savings GROUP BY member_id').fetchall()}
+        faces={r['member_id'] for r in conn.execute('SELECT DISTINCT member_id FROM face_templates').fetchall()}
+        faces.update(r['member_id'] for r in conn.execute('SELECT DISTINCT member_id FROM face_provider_templates').fetchall())
+        loans={}
+        for r in conn.execute('SELECT * FROM loans ORDER BY created_at DESC').fetchall():
+            loans.setdefault(r['member_id'], []).append(row_to_dict(r))
+        repayments={}
+        for r in conn.execute('SELECT r.*, l.member_id FROM repayments r JOIN loans l ON l.id=r.loan_id').fetchall():
+            repayments.setdefault(r['member_id'], []).append(row_to_dict(r))
+        transactions={}
+        for r in conn.execute(
+            'SELECT * FROM (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY member_id ORDER BY created_at DESC, id DESC) rn '
+            'FROM transactions t) WHERE rn <= 20').fetchall():
+            item=row_to_dict(r)
+            item.pop('rn', None)
+            transactions.setdefault(item['member_id'], []).append(item)
         result=[]
-        for r in rows:
-            s=member_summary(r['id'])
-            local_faces=conn.execute('SELECT COUNT(*) c FROM face_templates WHERE member_id=?',(r['id'],)).fetchone()['c']
-            provider_faces=conn.execute('SELECT COUNT(*) c FROM face_provider_templates WHERE member_id=?',(r['id'],)).fetchone()['c']
-            s['has_face']=bool(local_faces or provider_faces)
-            result.append(s)
+        for m in rows:
+            mid=m['id']
+            result.append({
+                'member':row_to_dict(m),
+                'savings_balance':savings.get(mid, 0.0),
+                'loans':loans.get(mid, []),
+                'repayments':repayments.get(mid, []),
+                'transactions':transactions.get(mid, []),
+                'has_face':mid in faces,
+            })
         return result
     finally:
         conn.close()

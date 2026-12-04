@@ -1,0 +1,16 @@
+﻿FaceKredi - liens de soumission
+
+Vidéo de démonstration:
+https://drive.google.com/file/d/1hZaYfcfa-m28n4rJPzL_Avqn3jIygnLJ/view?usp=drivesdk
+
+Déploiement web (Vercel, versions mobile et desktop):
+https://facekredi-sable.vercel.app
+
+Application mobile (Expo Go / Snack):
+https://snack.expo.dev/@birekeidea/facekredi-mobile
+
+API (santé):
+https://facekredi-sable.vercel.app/api/health
+
+Code source (GitHub):
+https://github.com/birekeidea-max/FaceKredi
